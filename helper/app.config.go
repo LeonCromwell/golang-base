@@ -1,0 +1,40 @@
+package helper
+
+import "sync"
+
+// AppConfig holds the application configuration
+type AppConfig struct {
+	KafkaServer    string
+	ImagePrefixUrl string
+	PORT           string
+	MODE           string
+	SSL            string
+	API_VERSION    string
+	HOST           string
+}
+
+var (
+	instance *AppConfig
+	once     sync.Once
+)
+
+// GetAppConfig returns the singleton instance of AppConfig
+func GetAppConfig() *AppConfig {
+	once.Do(func() {
+		instance = &AppConfig{
+			KafkaServer:    GetEnv("KAFKA_SERVER", "localhost:9092"),
+			ImagePrefixUrl: GetEnv("IMAGE_PREFIX_URL", "http://localhost:9000/"),
+			PORT:           GetEnv("PORT", "9000"),
+			MODE:           GetEnv("ENV", "DEVELOPMENT"),
+			SSL:            GetEnv("SSL", "TRUE"),
+			API_VERSION:    GetEnv("API_VERSION", "1.0"),
+			HOST:           GetEnv("HOST", "https://localhost:9000"),
+		}
+	})
+	return instance
+}
+
+// NewAppConfig is deprecated, use GetAppConfig() instead
+func NewAppConfig() *AppConfig {
+	return GetAppConfig()
+}

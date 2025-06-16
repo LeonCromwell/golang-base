@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,8 +11,12 @@ import (
 	"time"
 
 	"spax-rag/db"
+	"spax-rag/dto"
+	"spax-rag/helper"
 	"spax-rag/models"
+	"spax-rag/services"
 
+	"github.com/confluentinc/confluent-kafka-go/kafka"
 	"github.com/gin-gonic/gin"
 	"github.com/qdrant/go-client/qdrant"
 )
@@ -59,6 +64,43 @@ func (ctrl FileController) Upload(c *gin.Context) {
 	if err := c.SaveUploadedFile(file, filepath); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": "Failed to save file",
+		})
+		return
+	}
+	env := helper.GetAppConfig()
+
+	p, err := services.NewKafkaProducer()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Failed to create Kafka producer",
+		})
+		return
+	}
+	// Create a new file model instance
+	fileModel := dto.FileDTO{
+		FileName: file.Filename,
+		FileSize: file.Size,
+		FileType: file.Header.Get("Content-Type"),
+		FilePath: env.ImagePrefixUrl + filepath,
+		Uploaded: time.Now().Format(time.RFC3339),
+	}
+	// Send the file information to Kafka
+	value, err := json.Marshal(fileModel)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Failed to marshal file data",
+		})
+		return
+
+	}
+	topic := services.KafkaFileTopic
+	err = p.Produce(&kafka.Message{
+		TopicPartition: kafka.TopicPartition{Topic: &topic, Partition: kafka.PartitionAny},
+		Value:          value,
+	}, nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Failed to send file data to Kafka",
 		})
 		return
 	}
