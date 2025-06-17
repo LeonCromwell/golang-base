@@ -18,19 +18,7 @@ func NewKafkaProducer() (*kafka.Producer, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Println("Kafka producer created successfully")
 
-	// Wait for the producer to be ready
-	// for e := range producer.Events() {
-	// 	switch ev := e.(type) {
-	// 	case *kafka.Message:
-	// 		if ev.TopicPartition.Error != nil {
-	// 			return nil, ev.TopicPartition.Error
-	// 		}
-	// 	default:
-	// 		continue
-	// 	}
-	// }
 	fmt.Println("Kafka producer is ready")
 
 	return producer, nil

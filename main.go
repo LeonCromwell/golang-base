@@ -95,6 +95,8 @@ func main() {
 
 		v1.POST("/file/upload", file.Upload)
 		v1.POST("/file/create-collection", file.CreateCollection)
+		v1.GET("/file/list-collection", file.ListCollections)
+		v1.GET("/file/collection-info/:collection_name", file.CollectionInfo)
 	}
 
 	// Swagger docs

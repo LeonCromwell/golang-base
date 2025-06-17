@@ -20,5 +20,5 @@ install_swag:
 ## GENERATE API DOCUMENTATION
 generate_docs: install_swag
 	@echo -e "📜 Generating API documentation using Swag..."
-	@PATH="$(shell go env GOPATH)/bin:$(PATH)" swag init
+	@PATH="$(shell go env GOPATH)/bin:$(PATH)" swag init --exclude consumer
 	@echo -e "✅ API documentation generated successfully!"

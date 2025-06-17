@@ -81,6 +81,31 @@ info:
   title: Golang Gin Boilerplate
   version: "1.0"
 paths:
+  /file/collection-info/{collection_name}:
+    get:
+      consumes:
+      - application/json
+      description: Trả về thông tin chi tiết về collection trong Qdrant
+      parameters:
+      - description: Collection name
+        in: path
+        name: collection_name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.MessageResponse'
+        "406":
+          description: Not Acceptable
+          schema:
+            $ref: '#/definitions/models.MessageResponse'
+      summary: Get Qdrant Collection Info
+      tags:
+      - File
   /file/create-collection:
     post:
       consumes:
@@ -107,6 +132,25 @@ paths:
       summary: Create Collection example
       tags:
       - File
+  /file/list-collection:
+    get:
+      consumes:
+      - application/json
+      description: List Collection example
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.MessageResponse'
+        "406":
+          description: Not Acceptable
+          schema:
+            $ref: '#/definitions/models.MessageResponse'
+      summary: List Collection example
+      tags:
+      - File
   /file/upload:
     post:
       consumes:
@@ -118,6 +162,10 @@ paths:
         name: file
         required: true
         type: file
+      - description: Collection Name
+        in: query
+        name: collection_name
+        type: string
       produces:
       - application/json
       responses:

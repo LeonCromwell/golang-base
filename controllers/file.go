@@ -4,21 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"spax-rag/dto"
 	"spax-rag/forms"
+	"spax-rag/services"
 	"time"
 
 	"spax-rag/db"
-	"spax-rag/dto"
 	"spax-rag/helper"
 	"spax-rag/models"
-	"spax-rag/services"
+	"spax-rag/services/qdrant"
 
 	"github.com/confluentinc/confluent-kafka-go/kafka"
 	"github.com/gin-gonic/gin"
-	"github.com/qdrant/go-client/qdrant"
 )
 
 type FileController struct{}
@@ -33,6 +34,7 @@ var fileModel = new(models.FileModel)
 // @Accept multipart/form-data
 // @Produce json
 // @Param file formData file true "File"
+// @Param collection_name query string false "Collection Name"
 // @Success 	 200  {object}  models.MessageResponse
 // @Failure      406  {object}  models.MessageResponse
 // @Router /file/upload [POST]
@@ -68,53 +70,51 @@ func (ctrl FileController) Upload(c *gin.Context) {
 		return
 	}
 	env := helper.GetAppConfig()
+	collectionName := c.Query("collection_name")
+	log.Printf("Collection Name: %s", collectionName)
+	if collectionName != "" {
+		p, err := services.NewKafkaProducer()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error": "Failed to create Kafka producer",
+			})
+			return
+		}
+		// Create a new file model instance
+		fileModel := dto.FileDTO{
+			FileName:       file.Filename,
+			FileSize:       file.Size,
+			FileType:       file.Header.Get("Content-Type"),
+			FilePath:       env.ImagePrefixUrl + filepath,
+			Uploaded:       time.Now().Format(time.RFC3339),
+			CollectionName: c.Query("collection_name"),
+		}
+		// Send the file information to Kafka
+		value, err := json.Marshal(fileModel)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error": "Failed to marshal file data",
+			})
+			return
 
-	p, err := services.NewKafkaProducer()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to create Kafka producer",
-		})
-		return
-	}
-	// Create a new file model instance
-	fileModel := dto.FileDTO{
-		FileName: file.Filename,
-		FileSize: file.Size,
-		FileType: file.Header.Get("Content-Type"),
-		FilePath: env.ImagePrefixUrl + filepath,
-		Uploaded: time.Now().Format(time.RFC3339),
-	}
-	// Send the file information to Kafka
-	value, err := json.Marshal(fileModel)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to marshal file data",
-		})
-		return
-
-	}
-	topic := services.KafkaFileTopic
-	err = p.Produce(&kafka.Message{
-		TopicPartition: kafka.TopicPartition{Topic: &topic, Partition: kafka.PartitionAny},
-		Value:          value,
-	}, nil)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to send file data to Kafka",
-		})
-		return
+		}
+		topic := services.KafkaFileTopic
+		err = p.Produce(&kafka.Message{
+			TopicPartition: kafka.TopicPartition{Topic: &topic, Partition: kafka.PartitionAny},
+			Value:          value,
+		}, nil)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error": "Failed to send file data to Kafka",
+			})
+			return
+		}
 	}
 
 	// Return success response
 	c.JSON(http.StatusOK, gin.H{
 		"message": "File uploaded successfully",
-		"file": gin.H{
-			"name":     file.Filename,
-			"size":     file.Size,
-			"type":     file.Header.Get("Content-Type"),
-			"path":     filepath,
-			"uploaded": time.Now(),
-		},
+		"fileUrl": env.ImagePrefixUrl + filepath,
 	})
 }
 
@@ -138,17 +138,102 @@ func (ctrl FileController) CreateCollection(c *gin.Context) {
 		})
 		return
 	}
-	qdrantClient := db.GetQdrant()
-	collection := qdrantClient.CreateCollection(context.Background(), &qdrant.CreateCollection{
-		CollectionName: createCollectionForm.CollectionName,
-		VectorsConfig: qdrant.NewVectorsConfig(&qdrant.VectorParams{
-			Size:     4,
-			Distance: qdrant.Distance_Cosine,
-		}),
-	})
 
+	qdrantClient := db.GetQdrant()
+	if qdrantClient == nil {
+		log.Println("Qdrant client is not initialized")
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Qdrant client is not available",
+		})
+		return
+	}
+
+	qdrantService := qdrant.NewQdrantService(qdrantClient)
+	ctx := context.Background() // Fixed: use context.Background() instead of context.Context()
+
+	err := qdrantService.CreateCollection(ctx, createCollectionForm.CollectionName)
+	if err != nil {
+		log.Printf("Error creating collection: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Failed to create collection",
+		})
+		return
+	}
+
+	log.Printf("Collection %s created successfully", createCollectionForm.CollectionName)
 	c.JSON(http.StatusOK, gin.H{
 		"message":    "Collection created successfully",
-		"collection": collection,
+		"collection": createCollectionForm.CollectionName,
+	})
+}
+
+// List Collection godoc
+// @Summary List Collection example
+// @Schemes
+// @Description List Collection example
+// @Tags File
+// @Accept json
+// @Produce json
+// @Success 	 200  {object}  models.MessageResponse
+// @Failure      406  {object}  models.MessageResponse
+// @Router /file/list-collection [GET]
+func (ctrl FileController) ListCollections(c *gin.Context) {
+	qdrantClient := db.GetQdrant()
+	if qdrantClient == nil {
+		log.Println("Qdrant client is not initialized")
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Qdrant client is not available",
+		})
+		return
+	}
+
+	qdrantService := qdrant.NewQdrantService(qdrantClient)
+
+	collections, err := qdrantService.ListCollections(c)
+	if err != nil {
+		log.Printf("Error listing collections: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Failed to list collections",
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"collections": collections,
+	})
+}
+
+// CollectionInfo godoc
+// @Summary      Get Qdrant Collection Info
+// @Description  Trả về thông tin chi tiết về collection trong Qdrant
+// @Tags         File
+// @Accept       json
+// @Produce      json
+// @Param        collection_name path string true "Collection name"
+// @Success      200 {object} models.MessageResponse
+// @Failure      406 {object} models.MessageResponse
+// @Router       /file/collection-info/{collection_name} [get]
+func (ctrl FileController) CollectionInfo(c *gin.Context) {
+	qdrantClient := db.GetQdrant()
+	if qdrantClient == nil {
+		log.Println("Qdrant client is not initialized")
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Qdrant client is not available",
+		})
+		return
+	}
+
+	qdrantService := qdrant.NewQdrantService(qdrantClient)
+
+	collectionInfo, err := qdrantService.CollectionInfo(c, c.Param("collection_name"))
+	if err != nil {
+		log.Printf("Error getting collection info: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Failed to get collection info",
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"collection_info": collectionInfo,
 	})
 }
