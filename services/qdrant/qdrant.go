@@ -7,7 +7,11 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"spax-rag/helper"
+	"spax-rag/services/embedding"
+	"spax-rag/shared/types"
 	"strings"
 	"time"
 
@@ -16,62 +20,6 @@ import (
 	"github.com/unidoc/unioffice/document"
 )
 
-// QdrantPoint represents a point in Qdrant with vector and metadata
-type QdrantPoint struct {
-	ID       string                 `json:"id"`
-	Vector   []float32              `json:"vector"`
-	Metadata map[string]interface{} `json:"payload,omitempty"`
-}
-
-// SearchResult represents a search result from Qdrant
-type SearchResult struct {
-	ID       string                 `json:"id"`
-	Score    float64                `json:"score"`
-	Metadata map[string]interface{} `json:"payload,omitempty"`
-}
-
-// CollectionInfo represents collection information
-type CollectionInfo struct {
-	Name        string `json:"name"`
-	VectorSize  int    `json:"vector_size"`
-	PointsCount int64  `json:"points_count"`
-	Status      string `json:"status"`
-}
-
-type QdrantService interface {
-	// Collection management
-	CreateCollection(ctx context.Context, collectionName string) error
-	DeleteCollection(ctx context.Context, collectionName string) error
-	ListCollections(ctx context.Context) ([]CollectionInfo, error)
-	CollectionInfo(ctx context.Context, collectionName string) (*qdrant.CollectionInfo, error)
-
-	// Vector operations
-	UpsertPoints(ctx context.Context, collectionName string, points []QdrantPoint) error
-	UpsertPoint(ctx context.Context, collectionName string, point QdrantPoint) error
-	DeletePoints(ctx context.Context, collectionName string, pointIDs []string) error
-	GetPoint(ctx context.Context, collectionName string, pointID string) (*QdrantPoint, error)
-
-	// Search operations
-	SearchSimilar(ctx context.Context, collectionName string, queryVector []float32, limit int, threshold float32) ([]SearchResult, error)
-	SearchByID(ctx context.Context, collectionName string, pointID string, limit int) ([]SearchResult, error)
-	SearchWithFilter(ctx context.Context, collectionName string, queryVector []float32, filter map[string]interface{}, limit int) ([]SearchResult, error)
-
-	// Embedding operations
-	EmbedText(ctx context.Context, text string) ([]float32, error)
-	EmbedFile(ctx context.Context, fileURL string, collectionName string) ([]string, error) // Returns chunk IDs
-	BatchEmbedTexts(ctx context.Context, texts []string) ([][]float32, error)
-
-	// Utility operations
-	HealthCheck(ctx context.Context) error
-}
-
-// QdrantServiceImpl implements the QdrantService interface
-type QdrantServiceImpl struct {
-	qdrantClient *qdrant.Client
-	chunkSize    int // Maximum characters per chunk
-	chunkOverlap int // Overlap between chunks
-}
-
 func NewQdrantService(client *qdrant.Client) QdrantService {
 	return &QdrantServiceImpl{
 		qdrantClient: client,
@@ -79,8 +27,6 @@ func NewQdrantService(client *qdrant.Client) QdrantService {
 		chunkOverlap: 200,  // Default 200 characters overlap
 	}
 }
-
-// Collection management implementations
 
 func (q *QdrantServiceImpl) CreateCollection(ctx context.Context, collectionName string) error {
 	createCollection := &qdrant.CreateCollection{
@@ -104,6 +50,13 @@ func (q *QdrantServiceImpl) CreateCollection(ctx context.Context, collectionName
 						},
 					},
 				},
+			},
+		},
+		SparseVectorsConfig: &qdrant.SparseVectorConfig{
+			Map: map[string]*qdrant.SparseVectorParams{
+				"bm25": {
+					
+				}
 			},
 		},
 	}
@@ -147,6 +100,18 @@ func (q *QdrantServiceImpl) UpsertPoints(ctx context.Context, collectionName str
 	var qdrantPoints []*qdrant.PointStruct
 
 	for _, point := range points {
+		namedVectors := make(map[string]*qdrant.Vector)
+
+		if len(point.DenseVector) > 0 {
+			namedVectors["dense"] = &qdrant.Vector{Data: point.DenseVector}
+		}
+		if len(point.SparseVector) > 0 {
+			namedVectors["sparse"] = &qdrant.Vector{Data: point.SparseVector}
+		}
+		if len(point.ColbertVector) > 0 {
+			namedVectors["colbert"] = &qdrant.Vector{Data: point.ColbertVector}
+		}
+
 		qdrantPoint := &qdrant.PointStruct{
 			Id: &qdrant.PointId{
 				PointIdOptions: &qdrant.PointId_Uuid{
@@ -154,9 +119,9 @@ func (q *QdrantServiceImpl) UpsertPoints(ctx context.Context, collectionName str
 				},
 			},
 			Vectors: &qdrant.Vectors{
-				VectorsOptions: &qdrant.Vectors_Vector{
-					Vector: &qdrant.Vector{
-						Data: point.Vector,
+				VectorsOptions: &qdrant.Vectors_Vectors{
+					Vectors: &qdrant.NamedVectors{
+						Vectors: namedVectors,
 					},
 				},
 			},
@@ -189,32 +154,6 @@ func (q *QdrantServiceImpl) UpsertPoint(ctx context.Context, collectionName stri
 	return q.UpsertPoints(ctx, collectionName, []QdrantPoint{point})
 }
 
-func (q *QdrantServiceImpl) DeletePoints(ctx context.Context, collectionName string, pointIDs []string) error {
-	var points []*qdrant.PointId
-
-	for _, id := range pointIDs {
-		points = append(points, &qdrant.PointId{
-			PointIdOptions: &qdrant.PointId_Uuid{
-				Uuid: id,
-			},
-		})
-	}
-
-	deletePoints := &qdrant.DeletePoints{
-		CollectionName: collectionName,
-		Points: &qdrant.PointsSelector{
-			PointsSelectorOneOf: &qdrant.PointsSelector_Points{
-				Points: &qdrant.PointsIdsList{
-					Ids: points,
-				},
-			},
-		},
-	}
-
-	_, err := q.qdrantClient.Delete(ctx, deletePoints)
-	return err
-}
-
 func (q *QdrantServiceImpl) GetPoint(ctx context.Context, collectionName string, pointID string) (*QdrantPoint, error) {
 	getPoints := &qdrant.GetPoints{
 		CollectionName: collectionName,
@@ -243,7 +182,7 @@ func (q *QdrantServiceImpl) GetPoint(ctx context.Context, collectionName string,
 
 	if vectors := point.GetVectors(); vectors != nil {
 		if vector := vectors.GetVector(); vector != nil {
-			result.Vector = vector.Data
+			result.DenseVector = vector.Data
 		}
 	}
 
@@ -337,7 +276,7 @@ func (q *QdrantServiceImpl) SearchByID(ctx context.Context, collectionName strin
 		return nil, err
 	}
 
-	return q.SearchSimilar(ctx, collectionName, point.Vector, limit, 0.0)
+	return q.SearchSimilar(ctx, collectionName, point.DenseVector, limit, 0.0)
 }
 
 func (q *QdrantServiceImpl) SearchWithFilter(ctx context.Context, collectionName string, queryVector []float32, filter map[string]interface{}, limit int) ([]SearchResult, error) {
@@ -373,11 +312,20 @@ func (q *QdrantServiceImpl) SearchWithFilter(ctx context.Context, collectionName
 	return results, nil
 }
 
-// Embedding operations implementations
-
-func (q *QdrantServiceImpl) EmbedText(ctx context.Context, text string) ([]float32, error) {
+func (q *QdrantServiceImpl) EmbedText(ctx context.Context, text string) (*types.EmbeddingResult, error) {
 	// TODO: Implement text embedding using your preferred embedding service
-	return nil, fmt.Errorf("embedding implementation needed")
+	if text == "" {
+		return nil, fmt.Errorf("text cannot be empty")
+	}
+	env := helper.GetAppConfig()
+	embedder := embedding.NewSpladeEmbedder(env.HUGGINGFACEHUB_API_TOKEN)
+	docEmbeddings, err := embedder.EmbedDocuments(ctx, []string{text})
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to embed text: %w", err)
+	}
+	log.Println("Embedding result:", docEmbeddings)
+	return nil, nil
 }
 
 func (q *QdrantServiceImpl) EmbedFile(ctx context.Context, fileURL string, collectionName string) ([]string, error) {
@@ -452,8 +400,8 @@ func (q *QdrantServiceImpl) EmbedFile(ctx context.Context, fileURL string, colle
 
 		// Create point with metadata
 		point := QdrantPoint{
-			ID:     chunkID,
-			Vector: embedding,
+			ID:          chunkID,
+			DenseVector: embedding.Dense,
 			Metadata: map[string]interface{}{
 				"file_url":     fileURL,
 				"file_name":    fileName,
@@ -603,10 +551,10 @@ func (q *QdrantServiceImpl) DeleteFileChunks(ctx context.Context, collectionName
 		chunkIDs = append(chunkIDs, chunk.ID)
 	}
 
-	// Delete all chunks
-	if len(chunkIDs) > 0 {
-		return q.DeletePoints(ctx, collectionName, chunkIDs)
-	}
+	// // Delete all chunks
+	// if len(chunkIDs) > 0 {
+	// 	return q.DeletePoints(ctx, collectionName, chunkIDs)
+	// }
 
 	return nil
 }

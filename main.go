@@ -52,7 +52,6 @@ func main() {
 	if env.MODE == "PRODUCTION" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	middleware.StartLogWorkers()
 
 	//Start the default gin server
 	r := gin.Default()
@@ -97,6 +96,7 @@ func main() {
 		v1.POST("/file/create-collection", file.CreateCollection)
 		v1.GET("/file/list-collection", file.ListCollections)
 		v1.GET("/file/collection-info/:collection_name", file.CollectionInfo)
+		v1.POST("/file/embedding", file.Embedding)
 	}
 
 	// Swagger docs

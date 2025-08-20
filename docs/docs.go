@@ -93,6 +93,50 @@ const docTemplate = `{
                 }
             }
         },
+        "/file/embedding": {
+            "post": {
+                "description": "Trả về embedding của văn bản sử dụng Qdrant",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "File"
+                ],
+                "summary": "Embed text using Qdrant",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Text to embed",
+                        "name": "text",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.MessageResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.MessageResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/file/list-collection": {
             "get": {
                 "description": "List Collection example",

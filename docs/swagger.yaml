@@ -132,6 +132,35 @@ paths:
       summary: Create Collection example
       tags:
       - File
+  /file/embedding:
+    post:
+      consumes:
+      - application/json
+      description: Trả về embedding của văn bản sử dụng Qdrant
+      parameters:
+      - description: Text to embed
+        in: query
+        name: text
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.MessageResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.MessageResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.MessageResponse'
+      summary: Embed text using Qdrant
+      tags:
+      - File
   /file/list-collection:
     get:
       consumes:

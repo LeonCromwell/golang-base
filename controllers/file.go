@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -149,9 +148,8 @@ func (ctrl FileController) CreateCollection(c *gin.Context) {
 	}
 
 	qdrantService := qdrant.NewQdrantService(qdrantClient)
-	ctx := context.Background() // Fixed: use context.Background() instead of context.Context()
 
-	err := qdrantService.CreateCollection(ctx, createCollectionForm.CollectionName)
+	err := qdrantService.CreateCollection(c, createCollectionForm.CollectionName)
 	if err != nil {
 		log.Printf("Error creating collection: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -235,5 +233,50 @@ func (ctrl FileController) CollectionInfo(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"collection_info": collectionInfo,
+	})
+}
+
+// Embedding godoc
+// @Summary      Embed text using Qdrant
+// @Description  Trả về embedding của văn bản sử dụng Qdrant
+// @Tags         File
+// @Accept       json
+// @Produce      json
+// @Param        text query string true "Text to embed"
+// @Success      200 {object} models.MessageResponse
+// @Failure      400 {object} models.MessageResponse
+// @Failure      500 {object} models.MessageResponse
+// @Router       /file/embedding [POST]
+// Embedding handles the embedding of text using Qdrant
+func (ctrl FileController) Embedding(c *gin.Context) {
+	text := c.Query("text")
+	if text == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Text query parameter is required",
+		})
+		return
+	}
+
+	qdrantClient := db.GetQdrant()
+	if qdrantClient == nil {
+		log.Println("Qdrant client is not initialized")
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Qdrant client is not available",
+		})
+		return
+	}
+
+	qdrantService := qdrant.NewQdrantService(qdrantClient)
+
+	embeddingResult, err := qdrantService.EmbedText(c, text)
+	if err != nil {
+		log.Printf("Error embedding text: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "Failed to embed text",
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"embedding": embeddingResult,
 	})
 }
